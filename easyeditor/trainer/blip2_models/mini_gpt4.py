@@ -232,7 +232,7 @@ class MiniGPT4(Blip2Base):
         # 堆叠成 [n, max_x, a]
         return torch.stack(padded, dim=0)
 
-    def text_encoding(self, samples):
+    def image_encoding(self, samples):
         """
         处理单个 sample，支持 image-text 和纯 text 两种情况
         返回 inputs_embeds, attention_mask, targets
@@ -306,11 +306,29 @@ class MiniGPT4(Blip2Base):
             attention_mask = to_regress_tokens.attention_mask
         return inputs_embeds, attention_mask, targets
 
+    def LLM_forward(self, inputs_embeds, attention_mask, targets, using_dropout=False):
+        if using_dropout:
+            was_training = self.opt_model.training
+            self.opt_model.train(using_dropout)
+            
+        with self.maybe_autocast():
+            outputs = self.llama_model(
+                inputs_embeds=inputs_embeds,
+                attention_mask=attention_mask,
+                return_dict=True,
+                labels=targets,
+            )
+        loss = outputs.loss
+
+        if torch.isnan(outputs.logits).any():
+            print("NAN in logits!!!")
+        return outputs, loss
+
     def forward(self, samples):
         if isinstance(samples, (list, tuple)):
             inputs_embeds, attention_mask, targets = [], [], []
             for sample in samples:
-                inputs_embeds_i, attention_mask_i, targets_i = self.text_encoding(sample)
+                inputs_embeds_i, attention_mask_i, targets_i = self.image_encoding(sample)
                 inputs_embeds.append(inputs_embeds_i)
                 attention_mask.append(attention_mask_i)
                 targets.append(targets_i)
@@ -319,7 +337,7 @@ class MiniGPT4(Blip2Base):
             targets = self.stack_with_padding(targets)
             # print(inputs_embeds.shape, attention_mask.shape, targets.shape)
         else: 
-            inputs_embeds, attention_mask, targets = self.text_encoding(samples)
+            inputs_embeds, attention_mask, targets = self.image_encoding(samples)
         with self.maybe_autocast():
             outputs = self.llama_model(
                 inputs_embeds=inputs_embeds,

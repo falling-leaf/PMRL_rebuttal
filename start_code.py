@@ -7,29 +7,29 @@ from easyeditor import MENDMultimodalTrainingHparams, WISEMultimodalHyperParams,
 from easyeditor import CaptionDataset, VQADataset
 from easyeditor import MultimodalEditor, MultimodalTrainer
 from examples.run_adsedit import get_data
-# # 读取数据集的索引json
-# caption_train_path = '/data/jjsu/easyedit/MMEdit/editing-data/caption/caption_train_edit.json'
-# caption_eval_path = '/data/jjsu/easyedit/MMEdit/editing-data/caption/caption_eval_edit.json'
-# vqa_train_path = '/data/jjsu/easyedit/MMEdit/editing-data/vqa/vqa_train.json'
-# vqa_eval_path = '/data/jjsu/easyedit/MMEdit/editing-data/vqa/vqa_eval.json'
-
-# # 模型和数据路径
-# model_path = '/model/jjsu/Model/'
-# data_path = '/data/jjsu/easyedit/MMEdit/'
-# result_path = '/data/jjsu/easyedit/MMEdit/results/'
-
 # 读取数据集的索引json
-caption_train_path = '/root/autodl-tmp/editing-data/caption/caption_train_edit.json'
-caption_eval_path = '/root/autodl-tmp/editing-data/caption/caption_eval_edit.json'
-vqa_train_path = '/root/autodl-tmp/editing-data/vqa/vqa_train.json'
-vqa_eval_path = '/root/autodl-tmp/editing-data/vqa/vqa_eval.json'
+caption_train_path = '/data/jjsu/easyedit/MMEdit/editing-data/caption/caption_train_edit.json'
+caption_eval_path = '/data/jjsu/easyedit/MMEdit/editing-data/caption/caption_eval_edit.json'
+vqa_train_path = '/data/jjsu/easyedit/MMEdit/editing-data/vqa/vqa_train.json'
+vqa_eval_path = '/data/jjsu/easyedit/MMEdit/editing-data/vqa/vqa_eval.json'
 
 # 模型和数据路径
-model_path = '/root/autodl-tmp/model/'
-data_path = '/root/autodl-tmp/MMEdit_images/'
-result_path = '/root/autodl-tmp/results/'
+model_path = '/model/jjsu/Model/'
+data_path = '/data/jjsu/easyedit/MMEdit/'
+result_path = '/data/jjsu/easyedit/MMEdit/results/'
 
-# easyedit python3 start_code.py --device 0 --sub_device 0 --method wise --model blip2 --ds caption
+# # 读取数据集的索引json
+# caption_train_path = '/root/autodl-tmp/editing-data/caption/caption_train_edit.json'
+# caption_eval_path = '/root/autodl-tmp/editing-data/caption/caption_eval_edit.json'
+# vqa_train_path = '/root/autodl-tmp/editing-data/vqa/vqa_train.json'
+# vqa_eval_path = '/root/autodl-tmp/editing-data/vqa/vqa_eval.json'
+
+# # 模型和数据路径
+# model_path = '/root/autodl-tmp/model/'
+# data_path = '/root/autodl-tmp/MMEdit_images/'
+# result_path = '/root/autodl-tmp/results/'
+
+# easyedit python3 start_code.py --device 0 --sub_device 0 --method wise --model qwen --ds caption
 # easyedit_1 python3 start_code.py --device 6 --sub_device 6 --method vqa --model blip2 --ds caption
 # easyedit_2 python3 start_code.py --device 0 --sub_device 0 --method mend --model blip2 --ds vqa
 # easyedit_3 python3 start_code.py --device 0 --sub_device 0 --method wise --model minigpt4 --ds caption
@@ -124,6 +124,9 @@ def apply_wise_method(args):
     hparams.using_extra = True
     hparams.using_dropout = False
     hparams.using_LAP = True
+    # hparams.using_extra = False
+    # hparams.using_dropout = False
+    # hparams.using_LAP = False
     hparams.pmrl_tau_alignment = args.pmrl_tau_alignment
     hparams.pmrl_tau_regularization = 0.1
     hparams.pmrl_scale = args.pmrl_scale
@@ -165,7 +168,7 @@ def apply_wise_method(args):
     print(f"Rewrite Acc: {rewrite_acc}, Rephrase Acc: {rephrase_acc}, Text Loc Acc: {text_loc_acc}, Image Loc Acc: {image_loc_acc}")
     
     # Create single CSV log file path
-    csv_filename = "results.csv"
+    csv_filename = f"results_{args.model}_{args.ds}.csv"
     csv_filepath = os.path.join(result_path, csv_filename)
     
     # Write results to single CSV file in result_path

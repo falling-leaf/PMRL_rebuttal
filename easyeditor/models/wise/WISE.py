@@ -730,6 +730,7 @@ class WISEMultimodal(WISE):
         else: 
             outputs = self.model(**multimodal_inputs)
             logits = outputs.logits
+            labels = []
             # 这里事实上是将acc和loc放在了两个batch上，然后来跑
             shift_labels = multimodal_inputs['input_ids'][:-k, 1:].contiguous()
             shift_logits = logits[:-k, :-1, :].contiguous()
@@ -926,53 +927,3 @@ class WISEMultimodal(WISE):
         label_mask = torch.ones_like(loss, dtype=torch.bool)        
         ft_loss = ((loss * label_mask).sum(1) / label_mask.sum(1)).mean()
         return ft_loss + pmrl_loss
-
-            # elif self.config.using_LAP:
-            #     # --- 1. 获取基础特征（保持在计算图中） ---
-
-            #     # --- 2. 独立计算 delta（不使用显式 lm_head） ---
-            #     # 找到 answer 对应的 logits 部分
-                
-            #     a = shift_logits.view(-1, shift_logits.size(-1))
-            #     b = shift_labels.view(-1)[-ans_token_len:]
-            #     a = a[-b.size(0):,:]
-            #     # 计算用于探测方向的临时 Loss
-            #     # 注意：这个 Loss 必须是在计算图上的
-            #     loss_fct_inner = torch.nn.CrossEntropyLoss(reduction='sum')
-            #     J_LM = loss_fct_inner(a, b)
-
-            #     # 核心：直接对中间变量 self.hidden_states 求导
-            #     # retain_graph=True 是必须的，因为后面真正的 ft_loss 还需要用到这个计算图
-            #     grad_full = torch.autograd.grad(
-            #         outputs=J_LM,
-            #         inputs=self.hidden_states,
-            #         retain_graph=True,
-            #         only_inputs=True,
-            #         allow_unused=True
-            #     )[0]
-
-            #     if grad_full is not None:
-            #         # 截取对应 answer token 位置的梯度
-            #         # grad_base = grad_full[0, -ans_token_len:, :]
-            #         grad_base = grad_full[0, :-ans_token_len, :]
-                    
-            #         # 构造 delta 数值（剥离计算图）
-            #         epsilon = getattr(self.config, 'lap_epsilon', 1e-3)
-            #         # 使用 .data 确保 delta 是纯数值，不带梯度
-            #         delta = (grad_base.data / (torch.norm(grad_base.data) + 1e-8)) * epsilon
-            #         # print(delta)
-            #     else:
-            #         delta = torch.zeros_like(base_features.data)
-
-            #     # --- 3. 构造 PMRL 视图 ---
-            #     # 锚点视图：关联计算图，用于传导 pmrl_loss 的梯度回到模型
-            #     view_anchor = base_features 
-                
-            #     # 对抗视图：锚点数值 + 偏移量，并完全 detach
-            #     # 它作为 PMRL 的“静态目标”
-            #     view_adversarial = (base_features.data + delta).detach()
-
-            #     rephrase_samples = [view_anchor, view_adversarial]
-            # else:
-            #     raise ValueError("unknown method")
-            # 计算 PMRL Loss
