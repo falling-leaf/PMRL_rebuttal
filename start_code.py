@@ -3,6 +3,7 @@ import argparse
 import os
 import torch
 import csv
+import time
 from easyeditor import MENDMultimodalTrainingHparams, WISEMultimodalHyperParams, MENDMultimodalHparams
 from easyeditor import CaptionDataset, VQADataset
 from easyeditor import MultimodalEditor, MultimodalTrainer
@@ -29,10 +30,11 @@ result_path = '/data/jjsu/easyedit/MMEdit/results/'
 # data_path = '/root/autodl-tmp/MMEdit_images/'
 # result_path = '/root/autodl-tmp/results/'
 
-# easyedit python3 start_code.py --device 0 --sub_device 0 --method wise --model qwen --ds caption
-# easyedit_1 python3 start_code.py --device 6 --sub_device 6 --method vqa --model blip2 --ds caption
-# easyedit_2 python3 start_code.py --device 0 --sub_device 0 --method mend --model blip2 --ds vqa
-# easyedit_3 python3 start_code.py --device 0 --sub_device 0 --method wise --model minigpt4 --ds caption
+# python3 start_code.py --device 1 --sub_device 1 --method wise --model qwen --ds vqa --pmrl_tau_alignment 1 --pmrl_scale 8 --num_rephrase 3
+# easyedit python3 start_code.py --device 1 --sub_device 1 --method mend --model minigpt4 --ds vqa
+# easyedit_1 python3 start_code.py --device 1 --sub_device 1 --method wise --model blip2 --ds caption
+# easyedit_2 python3 start_code.py --device 3 --sub_device 3 --method mend --model blip2 --ds vqa
+# easyedit_3 python3 start_code.py --device 1 --sub_device 1 --method wise --model minigpt4 --ds caption
 # easyedit_4 python3 start_code.py --device 6 --sub_device 6 --method wise --model minigpt4 --ds vqa
 # easyedit_5 python3 start_code.py --device 7 --sub_device 7 --method wise --model qwen --ds caption
 # python3 start_code.py --device 7 --sub_device 7 --method mend --model llava --ds caption(显存问题)
@@ -68,6 +70,10 @@ def apply_mend_method(args):
     # 设置设备
     training_hparams.device = "cuda:" + args.device
     training_hparams.sub_device = "cuda:" + args.sub_device
+
+    training_hparams.using_extra = True
+    training_hparams.using_dropout = False
+    training_hparams.using_LAP = True
     
     # 根据数据集类型选择相应的数据集类
     if args.ds == 'caption':
@@ -143,29 +149,35 @@ def apply_wise_method(args):
         raise ValueError(f"Unknown dataset type: {args.ds}")
     
     editor = MultimodalEditor.from_hparams(hparams)
+    start_time = time.time()
     metrics, edited_model, _ = editor.edit_dataset(
         train_ds,
         keep_original_weight=False,
         verbose=True
     )
+    end_time = time.time()
+    print(f"edit time: {end_time - start_time}")
     acc = 0
+    t_gen = 0
     gen = 0
     t_loc = 0
     i_loc = 0
     for case in metrics:
         acc += case["post"]["rewrite_acc"].item()
+        t_gen += case["post"]["rephrase_acc"].item()
         gen += case["post"]["image_rephrase_acc"].item()
         t_loc += case["post"]["locality_acc"].item()
         i_loc += case["post"]["multimodal_locality_acc"].item()
     
     rewrite_acc = acc/len(metrics) * 100
+    t_gen_acc = t_gen/len(metrics) * 100
     rephrase_acc = gen/len(metrics) * 100
     text_loc_acc = t_loc/len(metrics) * 100
     image_loc_acc = i_loc/len(metrics) * 100
     
     # Print original console output
     print("-------------------- Final Results -------------------")
-    print(f"Rewrite Acc: {rewrite_acc}, Rephrase Acc: {rephrase_acc}, Text Loc Acc: {text_loc_acc}, Image Loc Acc: {image_loc_acc}")
+    print(f"Rewrite Acc: {rewrite_acc}, T_gen acc: {t_gen_acc}, Rephrase Acc: {rephrase_acc}, Text Loc Acc: {text_loc_acc}, Image Loc Acc: {image_loc_acc}")
     
     # Create single CSV log file path
     csv_filename = f"results_{args.model}_{args.ds}.csv"
@@ -175,7 +187,7 @@ def apply_wise_method(args):
     os.makedirs(result_path, exist_ok=True)  # Ensure directory exists
     file_exists = os.path.exists(csv_filepath)
     with open(csv_filepath, 'a', newline='') as csvfile:  # Using append mode to add to existing file
-        fieldnames = ['method', 'model', 'dataset', 'acc', 'gen', 't-loc', 'i-loc', 'PMRL_scale', 'PMRL_tau', 'num_rephrase', 'using_imageembedding']
+        fieldnames = ['method', 'model', 'dataset', 'acc', 't_gen', 'i_gen', 't-loc', 'i-loc', 'PMRL_scale', 'PMRL_tau', 'num_rephrase', 'using_imageembedding']
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         
         # Write header only if file doesn't exist yet
@@ -188,7 +200,8 @@ def apply_wise_method(args):
             'model': args.model,
             'dataset': args.ds,
             'acc': rewrite_acc,
-            'gen': rephrase_acc,
+            't_gen': t_gen_acc,
+            'i_gen': rephrase_acc,
             't-loc': text_loc_acc,
             'i-loc': image_loc_acc,
             'PMRL_scale': args.pmrl_scale,

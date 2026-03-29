@@ -575,8 +575,8 @@ class WISEMultimodal(WISE):
             act_loss = super()._cal_activation_loss(super().get_adapter_layer().original_layer_output, super().get_adapter_layer().new_weight_layer_output,
                                                     config=config, act_mask=act_mask, deact_mask=deact_mask)
             loss = ft_loss + act_loss.to(ft_loss.device)
-            # if self.config.model_name == "blip2":
-            #     print(self.model.generate(multimodal_inputs[0]))
+            if self.config.model_name == "blip2":
+                print(self.model.generate(multimodal_inputs[0]))
             # elif self.config.model_name == "minigpt4":
             #     print(self.model.predict_answers(multimodal_inputs))
 
@@ -643,6 +643,108 @@ class WISEMultimodal(WISE):
             if type(self.config.norm_constraint) is float:
                 super()._norm_constraint(self.config.norm_constraint)
 
+            # if i == 9:
+            #     # 0. 获取生成数量，默认为1
+            #     num_rephrase = 10
+            #     rephrase_samples = []
+            #     # 1. 基础编码（仅需一次）
+            #     # 对embedding层进行扰动的方法
+            #     inputs_embeds, attention_mask, targets = self.model.image_encoding(multimodal_inputs[0])
+
+            #     # 2. 准备求导环境：Detach -> Clone -> Requires Grad
+            #     embeds_for_grad = inputs_embeds.detach().clone()
+            #     embeds_for_grad.requires_grad_(True)
+
+            #     # 3. 前向传播计算梯度基础
+            #     outputs = self.model.LLM_forward(embeds_for_grad, attention_mask, targets)
+
+            #     # =============== 健壮的 Logits 提取 ===============
+            #     if hasattr(outputs, 'logits'):
+            #         logits = outputs.logits
+            #     elif isinstance(outputs, tuple):
+            #         logits = outputs[0].logits
+            #     else:
+            #         logits = outputs
+            #     # ==========================================================
+
+            #     # 4. 计算 Loss
+            #     shift_logits = logits[..., :-1, :].contiguous()
+            #     shift_labels = targets[..., 1:].contiguous()
+
+            #     a = shift_logits.view(-1, shift_logits.size(-1))
+            #     b = shift_labels.view(-1)[-ans_token_len:]
+            #     a = a[-b.size(0):,:]
+
+            #     loss_fct_inner = torch.nn.CrossEntropyLoss(reduction='sum')
+            #     J_LM = loss_fct_inner(a, b)
+
+            #     # 5. 反向传播获取基础梯度
+            #     grad_full = torch.autograd.grad(
+            #         outputs=J_LM,
+            #         inputs=embeds_for_grad,
+            #         retain_graph=False,
+            #         only_inputs=True,
+            #         allow_unused=True
+            #     )[0]
+
+            #     if self.config.using_imageembedding:
+            #         print("using_imageembedding")
+            #         grad_base = grad_full[:, :32, :]
+            #     else: grad_base = grad_full[:, :-ans_token_len, :]
+            #     base_epsilon = getattr(self.config, 'lap_epsilon', 1e-2)
+
+            #     epsilon_list = torch.linspace(
+            #         base_epsilon,
+            #         base_epsilon * num_rephrase,
+            #         steps=num_rephrase,
+            #         device=grad_base.device,
+            #         dtype=grad_base.dtype
+            #     )
+
+            #     # 6. 循环生成多个样本
+            #     import os
+            #     ans_dir = "/home/jjsu/why/ans_logs"
+            #     os.makedirs(ans_dir, exist_ok=True)
+            #     ans_file = os.path.join(ans_dir, "ans.txt")
+
+            #     for i in range(num_rephrase):
+            #         # 1. 计算扰动 Delta
+            #         epsilon = epsilon_list[i]
+
+            #         # grad_base: [1, L, D]
+            #         grad_norm = torch.norm(grad_base, dim=-1, keepdim=True).clamp_min(1e-8)
+            #         delta = (grad_base / grad_norm) * epsilon
+
+            #         # 2. 应用扰动（重新拼 embedding）
+            #         if self.config.using_imageembedding:
+            #             # image/query 部分长度是 32
+            #             noisy_img_part = inputs_embeds[:, :32, :].detach() + delta.detach()
+            #             txt_part = inputs_embeds[:, 32:, :].detach()
+            #         else:
+            #             noisy_img_part = inputs_embeds[:, :-ans_token_len, :].detach() + delta.detach()
+            #             txt_part = inputs_embeds[:, -ans_token_len:, :].detach()
+
+            #         perturbed_inputs_embeds = torch.cat(
+            #             [noisy_img_part, txt_part],
+            #             dim=1
+            #         )
+
+            #         # 3. 生成文本（注意：返回的是 list[str]）
+            #         ans_list = self.model.generate_from_embedding(
+            #             perturbed_inputs_embeds,
+            #             attention_mask
+            #         )
+
+            #         ans = ans_list[0]  # batch=1 的情况
+            #         print(ans)
+
+            #         # 4. 写入文件
+            #         with open(ans_file, "a", encoding="utf-8") as f:
+            #             f.write(ans + "\n")
+            #     with open(ans_file, "a", encoding="utf-8") as f:
+            #             f.write("==========================================" + "\n")
+
+
         # --- pull out info we want to log from the Wise layer ---
         setattr(eval(f"self.model.{self.layer}"), "editing", False)
         setattr(eval(f"self.model.{self.layer}"), "training", False)
@@ -670,9 +772,15 @@ class WISEMultimodal(WISE):
         ):
         if not isinstance(embeddings_list, list):
             raise ValueError("pmrl_loss expects a list of tensors.")
-            
+        processed_list = []
+        for emb in embeddings_list:
+            # 如果是三维且 batch_size 为 1 (MiniGPT-4 情况)
+            if emb.dim() == 3 and emb.shape[0] == 1:
+                # 去掉第一维，变为 [Seq, Hidden]
+                emb = emb.squeeze(0)
+            processed_list.append(emb)
         # 1. 堆叠
-        Z = torch.stack(embeddings_list, dim=2) 
+        Z = torch.stack(processed_list, dim=2) 
         
         # =======================================================
         # 【关键修复】: 强制转换为 float32 以避免 SVD 崩溃
@@ -697,6 +805,20 @@ class WISEMultimodal(WISE):
 
         batch_size = Z.shape[0] 
         device = Z.device
+
+        # ==================== DEBUG 插入位置 ====================
+        # print(f"\n--- PMRL Loss Debugging ---")
+        # print(f"Model: {self.config.model_name}")
+        # print(f"Z shape (Stacked Embeddings): {Z.shape}")
+        # print(f"S shape (Singular Values): {S.shape}")
+        
+        # # 针对 Alignment Loss 的 Logits 和 Target 进行检查
+        # alignment_logits = S / tau_alignment
+        # alignment_targets = torch.zeros(batch_size, dtype=torch.long, device=device)
+        
+        # print(f"alignment_logits shape: {alignment_logits.shape}")
+        # print(f"alignment_targets shape: {alignment_targets.shape}")
+        # =======================================================
 
         # --- Alignment Loss ---
         alignment_targets = torch.zeros(batch_size, dtype=torch.long, device=device)
@@ -748,8 +870,106 @@ class WISEMultimodal(WISE):
             raise AssertionError("Not support Batch Edit")
         
         pmrl_loss = torch.tensor(0.0, device=self.device if hasattr(self, 'device') else multimodal_inputs['input_ids'].device)
+        if "qwen2-vl" in self.config.model_name.lower():
+            # need to implement the method here
+            # rephrase_samples = []
 
-        if self.config.using_extra:
+            # # 0. LAP 参数
+            # num_rephrase = getattr(self.config, 'num_rephrase', 5)
+            # epsilon_list = getattr(
+            #     self.config,
+            #     'lap_epsilon_list',
+            #     [getattr(self.config, 'lap_epsilon', 1e-3)] * num_rephrase
+            # )
+
+            # # 1. 先做一次标准 forward，拿 embedding
+            # outputs = self.model(**multimodal_inputs, output_hidden_states=True)
+            # hidden_states = outputs.hidden_states[0]   # embedding layer output
+            # inputs_embeds = hidden_states.detach()
+
+            # # 2. 构造可求导 embedding
+            # embeds_for_grad = inputs_embeds.clone().detach()
+            # embeds_for_grad.requires_grad_(True)
+
+            # # 3. 用 inputs_embeds 重跑 forward
+            # outputs = self.model(
+            #     inputs_embeds=embeds_for_grad,
+            #     attention_mask=multimodal_inputs.get("attention_mask", None),
+            # )
+
+            # logits = outputs.logits
+
+            # # 4. LM loss（只对 answer token）
+            # shift_logits = logits[..., :-1, :].contiguous()
+            # shift_labels = multimodal_inputs["input_ids"][..., 1:].contiguous()
+
+            # a = shift_logits.view(-1, shift_logits.size(-1))
+            # b = shift_labels.view(-1)[-ans_token_len:]
+            # a = a[-b.size(0):, :]
+
+            # loss_fct_inner = torch.nn.CrossEntropyLoss(reduction='sum')
+            # J_LM = loss_fct_inner(a, b)
+
+            # # 5. 求 embedding 梯度
+            # grad_full = torch.autograd.grad(
+            #     outputs=J_LM,
+            #     inputs=embeds_for_grad,
+            #     retain_graph=False,
+            #     only_inputs=True
+            # )[0]
+
+            # # 6. 只扰动 prompt 区（排除答案）
+            # grad_base = grad_full[:, :-ans_token_len, :]
+
+            # # 7. 多次 LAP 扰动采样
+            # for i in range(num_rephrase):
+            #     epsilon = epsilon_list[i]
+
+            #     grad_norm = torch.norm(grad_base, dim=-1, keepdim=True) + 1e-8
+            #     delta = (grad_base / grad_norm) * epsilon
+
+            #     noisy_prompt = inputs_embeds[:, :-ans_token_len, :] + delta.detach()
+            #     txt_part = inputs_embeds[:, -ans_token_len:, :]
+
+            #     perturbed_inputs_embeds = torch.cat(
+            #         [noisy_prompt, txt_part], dim=1
+            #     )
+
+            #     # 单独 forward（进入 adapter hook）
+            #     self.model(
+            #         inputs_embeds=perturbed_inputs_embeds,
+            #         attention_mask=multimodal_inputs.get("attention_mask", None),
+            #     )
+
+            #     perturbed_output = super().get_adapter_layer().new_weight_layer_output[0]
+            #     rephrase_samples.append(perturbed_output)
+
+            # # 8. Base sample
+            # self.model(
+            #     inputs_embeds=inputs_embeds,
+            #     attention_mask=multimodal_inputs.get("attention_mask", None),
+            # )
+            # base_output = super().get_adapter_layer().new_weight_layer_output[0]
+            # rephrase_samples.append(base_output.detach())
+            # # print("base_output_shape: ", base_output.shape)
+
+            # # 9. PMRL
+            # pmrl_loss = self.pmrl_loss(
+            #     rephrase_samples,
+            #     tau_alignment=self.config.pmrl_tau_alignment,
+            #     tau_regularization=self.config.pmrl_tau_regularization
+            # ) * self.config.pmrl_scale
+
+            # 恢复正常 forward
+            outputs, logits, labels, shift_labels, shift_logits, bs = \
+                self.mllm_forward(
+                    multimodal_inputs,
+                    text_tokens,
+                    last_prompt_token_loc,
+                    ans_token_len,
+                    k
+                )
+        if self.config.using_extra and "qwen2-vl" not in self.config.model_name.lower():
             # blip2中，前32个token是image embedding
             # base_features = self.hidden_states[0, :-ans_token_len, :]
             rephrase_samples = []
@@ -785,7 +1005,7 @@ class WISEMultimodal(WISE):
             elif self.config.using_LAP:
                 if True:
                     # 0. 获取生成数量，默认为1
-                    num_rephrase = getattr(self.config, 'num_rephrase', 5)
+                    num_rephrase = getattr(self.config, 'num_rephrase', 1)
 
                     # 1. 基础编码（仅需一次）
                     # 对embedding层进行扰动的方法
@@ -831,36 +1051,107 @@ class WISEMultimodal(WISE):
                         print("using_imageembedding")
                         grad_base = grad_full[:, :32, :]
                     else: grad_base = grad_full[:, :-ans_token_len, :]
-                    epsilon = getattr(self.config, 'lap_epsilon', 1e-3)
+                    import os
 
-                    # 6. 循环生成多个样本
+                    epsilon = getattr(self.config, 'lap_epsilon', 1e-3)
+                    import uuid
+                    # =========================
+                    # ✅ 构造更细粒度 epsilon（分段 logspace）
+                    # =========================
+                    epsilon_list = []
+                    scales = [1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8]
+
+                    for i_s, s in enumerate(scales):
+                        eps_group = torch.logspace(
+                            torch.log10(torch.tensor(s)),
+                            torch.log10(torch.tensor(s / 10)),
+                            steps=10
+                        )
+                        # 去掉重复边界（避免 1e-2, 1e-3 重复）
+                        if i_s > 0:
+                            eps_group = eps_group[1:]
+                        epsilon_list.extend(eps_group.tolist())
+
+                    # =========================
+                    # ✅ 保存路径 & 唯一前缀
+                    # =========================
+                    save_dir = "./epsilon_samples"
+                    os.makedirs(save_dir, exist_ok=True)
+
+                    file_prefix = f"sample_{id(self)}_{uuid.uuid4().hex}"
+
                     for i in range(num_rephrase):
-                        # 计算扰动 Delta
-                        # 注意：如果需要每个样本不同，通常在这里加入随机噪声，例如：
-                        # noise = torch.randn_like(grad_base) * some_scale
                         grad_norm = torch.norm(grad_base, dim=-1, keepdim=True) + 1e-8
+
+                        # =========================
+                        # ✅ 原始逻辑（完全不动）
+                        # =========================
                         delta = (grad_base / grad_norm) * epsilon
-                        
-                        # 7. 应用扰动并生成样本
-                        # 使用 detach() 确保扰动后的输入是从新的计算图开始的
+
                         if self.config.using_imageembedding:
                             noisy_img_part = inputs_embeds[:, :32, :].detach() + delta.detach()
                             txt_part = inputs_embeds[:, 32:, :].detach()
                         else:
                             noisy_img_part = inputs_embeds[:, :-ans_token_len, :].detach() + delta.detach()
                             txt_part = inputs_embeds[:, -ans_token_len:, :].detach()
-                        perturbed_inputs_embeds = torch.cat([noisy_img_part, txt_part], dim=1)
-                        
-                        # 确保 requires_grad 根据需要开启（如果后续还需要对这个前向过程求导）
-                        # perturbed_inputs_embeds.requires_grad_(True) 
 
-                        # 8. 独立前向传播以更新 adapter 状态并获取输出
-                        # 每次调用都会进入该次循环所属的独立计算图
+                        perturbed_inputs_embeds = torch.cat([noisy_img_part, txt_part], dim=1)
+
                         self.model.LLM_forward(perturbed_inputs_embeds, attention_mask, targets)
-                        
-                        # 获取当前前向传播捕获的特定层输出
                         perturbed_output = super().get_adapter_layer().new_weight_layer_output
+
                         rephrase_samples.append(perturbed_output)
+
+                        # =========================
+                        # ✅ 新增：多 epsilon 聚合采样
+                        # =========================
+                        inputs_eps_list = []
+                        outputs_eps_list = []
+
+                        for eps in epsilon_list:
+                            delta_eps = (grad_base / grad_norm) * eps
+
+                            if self.config.using_imageembedding:
+                                noisy_img_part_eps = inputs_embeds[:, :32, :].detach() + delta_eps.detach()
+                                txt_part_eps = inputs_embeds[:, 32:, :].detach()
+                            else:
+                                noisy_img_part_eps = inputs_embeds[:, :-ans_token_len, :].detach() + delta_eps.detach()
+                                txt_part_eps = inputs_embeds[:, -ans_token_len:, :].detach()
+
+                            perturbed_inputs_embeds_eps = torch.cat([noisy_img_part_eps, txt_part_eps], dim=1)
+
+                            # forward（不改变原行为）
+                            self.model.LLM_forward(perturbed_inputs_embeds_eps, attention_mask, targets)
+                            perturbed_output_eps = super().get_adapter_layer().new_weight_layer_output
+
+                            # 收集（注意 detach + cpu 防止显存累积）
+                            inputs_eps_list.append(perturbed_inputs_embeds_eps.detach().cpu())
+                            outputs_eps_list.append(perturbed_output_eps.detach().cpu())
+
+                        # =========================
+                        # ✅ 聚合成多维 tensor
+                        # =========================
+                        inputs_eps_tensor = torch.stack(inputs_eps_list, dim=0)   # [num_eps, B, Seq, Dim]
+                        outputs_eps_tensor = torch.stack(outputs_eps_list, dim=0) # [num_eps, ...]
+
+                        # =========================
+                        # ✅ 保存（每个 iteration 一个文件）
+                        # =========================
+                        torch.save(
+                            {
+                                "epsilons": torch.tensor(epsilon_list),
+                                "inputs": inputs_eps_tensor
+                            },
+                            os.path.join(save_dir, f"{file_prefix}_iter{i}_inputs.pt")
+                        )
+
+                        torch.save(
+                            {
+                                "epsilons": torch.tensor(epsilon_list),
+                                "outputs": outputs_eps_tensor
+                            },
+                            os.path.join(save_dir, f"{file_prefix}_iter{i}_outputs.pt")
+                        )
                 else:
                     # 在编辑层的实现方法（untested）
                     outputs, logits, labels, shift_labels, shift_logits, bs = self.mllm_forward(multimodal_inputs, text_tokens, last_prompt_token_loc, ans_token_len, k)

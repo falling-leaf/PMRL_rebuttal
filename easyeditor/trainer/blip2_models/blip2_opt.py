@@ -399,3 +399,64 @@ class Blip2OPT(Blip2Base):
             output_text = [text.strip() for text in output_text]
             return output_text
 
+    @torch.no_grad()
+    def generate_from_embedding(self, perturbed_inputs_embeds, attention_mask, max_length=30):
+            # 1. 确保数据类型一致 (核心修复点)
+        # 强制将输入转换为与模型权重一致的 dtype (通常是 torch.float16)
+        model_dtype = self.opt_model.model.decoder.embed_tokens.weight.dtype
+        perturbed_inputs_embeds = perturbed_inputs_embeds.to(model_dtype)
+        
+        # 2. 确保 attention_mask 也是正确的类型（通常是 long）
+        attention_mask = attention_mask.to(torch.long)
+
+        # 3. 手动实现简易 Greedy Search 绕过 generate() 的校验限制
+        self.opt_model.eval()
+        generated_ids = []
+        
+        # 初始状态
+        past_key_values = None
+        curr_inputs_embeds = perturbed_inputs_embeds
+        curr_attention_mask = attention_mask
+        
+        for i in range(max_length):
+            # 第一次循环用 perturbed_inputs_embeds，后续循环用上一步生成的 token
+            if i == 0:
+                outputs = self.opt_model(
+                    inputs_embeds=curr_inputs_embeds,
+                    attention_mask=curr_attention_mask,
+                    use_cache=True,
+                    return_dict=True
+                )
+            else:
+                # 后续只需要传入上一个预测出的 token id
+                outputs = self.opt_model(
+                    input_ids=generated_ids[-1],
+                    attention_mask=curr_attention_mask,
+                    past_key_values=past_key_values,
+                    use_cache=True,
+                    return_dict=True
+                )
+            
+            logits = outputs.logits[:, -1, :]
+            next_token = torch.argmax(logits, dim=-1, keepdim=True)
+            generated_ids.append(next_token)
+            
+            # 如果所有 batch 都遇到了 EOS，则提前停止
+            if (next_token == self.eos_token_id).all():
+                break
+                
+            # 更新状态以便下一次迭代
+            past_key_values = outputs.past_key_values
+            # Attention mask 需要随长度增加而扩展
+            curr_attention_mask = torch.cat(
+                [curr_attention_mask, torch.ones((curr_attention_mask.shape[0], 1), device=curr_attention_mask.device, dtype=torch.long)], 
+                dim=1
+            )
+
+        # 将生成的 ID 列表拼合并解码
+        full_generated_ids = torch.cat(generated_ids, dim=1)
+        output_text = self.opt_tokenizer.batch_decode(
+            full_generated_ids, skip_special_tokens=True
+        )
+        
+        return [text.strip() for text in output_text]

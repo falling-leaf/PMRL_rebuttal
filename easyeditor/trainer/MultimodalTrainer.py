@@ -10,6 +10,7 @@ import torch
 from .losses import kl_loc_loss
 from omegaconf import OmegaConf
 from torch.utils.data import Dataset
+from .PMRL import apply_lap_pmrl
 from .utils import (
     EarlyStopper,
     RunningStatAverager,
@@ -138,6 +139,14 @@ class MultimodalTrainer(BaseTrainer):
             l_loc = kl_loc_loss(base_logits.detach(), post_base_logits, mask=kl_mask)
             l_image_loc = kl_loc_loss(base_image_logits.detach(), post_image_base_logits, mask=kl_image_mask)
 
+            # --- 新增 PMRL 逻辑 ---
+            if training and getattr(self.config, 'using_LAP', False):
+                l_pmrl = apply_lap_pmrl(edited_model, batch, self.config)
+                l_image_edit = l_image_edit + l_pmrl
+                # 可选：打印以便调试
+                if self.global_iter % 100 == 0:
+                    print(f"pmrl_loss added: {l_pmrl.item()}")
+            # ---------------------
         # if l_edit.isnan():
         #     print("l_edit is nan")
         #     print("input: ", batch["edit_outer"]['text_input'])
