@@ -161,6 +161,37 @@ def prepare_multimodal_edit(hparams,
     return ret
 
 
+def prepare_multimodal_edit(hparams,
+                            tok,
+                            target,
+                            prompts,
+                            image):
+    if isinstance(target, str):
+        target = [target, ]
+    if isinstance(prompts, str):
+        prompts = [prompts, ]
+    if image is not None and len(image.shape) == 3:
+        image = image.unsqueeze(0)
+    target = [' ' + target_ if target_[0] != ' ' else target_ for target_ in target]
+    text_input = [prompt_ + target_ for prompt_, target_ in zip(prompts, target)]
+
+    if hparams.model_name == 'minigpt4':
+        prompts_len = [len(tok.encode(prompt, add_special_tokens=False)) for prompt in prompts]
+        target = tok(target, add_special_tokens=False, return_tensors="pt", )["input_ids"]
+    else:
+        prompts_len = [len(tok.encode(prompt, add_special_tokens=False)) for prompt in prompts]
+        target = tok(target, add_special_tokens=False, return_tensors="pt", )["input_ids"]
+
+    ret = {
+        'text_input': text_input,
+        'image': image,
+        'labels': target,
+        'prompts_len': prompts_len
+    }
+    return ret
+
+
+
 def prepare_multimodal_hf_edit(hparams,
                             processor,
                             target,
@@ -168,12 +199,14 @@ def prepare_multimodal_hf_edit(hparams,
                             image,
                             file_type):
     if isinstance(target, str):
-        targets = [target, ]
+        targets = [" " + target]
+    else:
+        targets = [" " + t for t in target]
     if isinstance(prompts, str):
         prompts = [prompts, ]
 
     if file_type == "text":       
-        text_input = [processor.apply_chat_template([
+        chat_output = [processor.apply_chat_template([
                                 {
 
                                     "role": "user",
@@ -183,8 +216,11 @@ def prepare_multimodal_hf_edit(hparams,
                                 },
                             ],
                                             add_generation_prompt=True,
-                                            tokenize=False) + '' + l
-                        for p, l in zip(prompts, targets)]
+                                            tokenize=False)
+                        for p in prompts]
+        # print(f"[DEBUG prepare] chat_template output: {chat_output[0][:200]}...")
+        text_input = [c + l for c, l in zip(chat_output, targets)]
+        # print(f"[DEBUG prepare] text_input after adding target: {text_input[0][:200]}...")
     elif file_type == "video":
         text_input = [processor.apply_chat_template([
                                 {
@@ -204,43 +240,109 @@ def prepare_multimodal_hf_edit(hparams,
             num_images = len(image)
         else:
             num_images = 1
-            
-        text_input = [processor.apply_chat_template([
-                                {
+        
+        if "qwen2-vl" in hparams.model_name.lower():
+            image_token = "<|vision_start|><|image_pad|><|vision_end|>"
+            text_input = [image_token + p + " " + l for p, l in zip(prompts, targets)]
+        else:
+            text_input = [processor.apply_chat_template([
+                                    {
 
-                                    "role": "user",
-                                    "content": [
-                                        {"type": "image"}
-                                    ] * num_images + [{"type": "text", "text": p}],
-                                },
-                            ],
-                                            add_generation_prompt=True,
-                                            tokenize=False) + l
+                                        "role": "user",
+                                        "content": [
+                                            {"type": "image"}
+                                        ] * num_images + [{"type": "text", "text": p}],
+                                    },
+                                ],
+                                                add_generation_prompt=True,
+                                                tokenize=False) + l
                         for p, l in zip(prompts, targets)]
-        if "qwen2-vl" in hparams.model_name.lower() and "|vision_start|" not in text_input[0]:
-            image_token = "<|vision_start|><|image_pad|><|vision_end|>"       
-            text_input = [image_token + text_input[0]]
     else:
         raise AssertionError("Not support file type: {}".format(file_type))
     
     if file_type in ["image", "single-image", "multi-image"]:
         multimodal_inputs = processor(images=image, text=text_input, return_tensors="pt").to(hparams.device, dtype=hparams.dtype)
+        if "qwen2-vl" in hparams.model_name.lower():
+            image_token = "<|vision_start|><|image_pad|><|vision_end|>"
+            prompt_for_len = [image_token + p for p in prompts]
+            full_prompt_for_label = [image_token + p + " " + l for p, l in zip(prompts, targets)]
+        else:
+            prompt_only_text = [processor.apply_chat_template([
+                                    {
+                                        "role": "user",
+                                        "content": [
+                                            {"type": "image"}
+                                        ] * num_images + [{"type": "text", "text": p}],
+                                    },
+                                ],
+                                add_generation_prompt=True,
+                                tokenize=False) for p in prompts]
+            prompt_for_len = prompt_only_text
+            full_prompt_for_label = text_input
     elif file_type == "video":
         multimodal_inputs = processor(videos=image, text=text_input, return_tensors="pt").to(hparams.device, dtype=hparams.dtype)
+        prompt_only_text = [processor.apply_chat_template([
+                                {
+                                    "role": "user",
+                                    "content": [
+                                        {"type": "video"},
+                                        {"type": "text", "text": p},
+                                    ],
+                                },
+                            ],
+                            add_generation_prompt=True,
+                            tokenize=False) for p in prompts]
+        prompt_for_len = prompt_only_text
+        full_prompt_for_label = text_input
     elif file_type == "text":
         multimodal_inputs = processor(text=text_input, return_tensors="pt").to(hparams.device, dtype=hparams.dtype)
+        prompt_only_text = [processor.apply_chat_template([
+                                {
+                                    "role": "user",
+                                    "content": [
+                                        {"type": "text", "text": p},
+                                    ],
+                                },
+                            ],
+                            add_generation_prompt=True,
+                            tokenize=False) for p in prompts]
+        prompt_for_len = prompt_only_text
+        full_prompt_for_label = text_input
     
-    targets = processor.tokenizer(targets, add_special_tokens=False,
-                     return_tensors="pt", padding=True, max_length=multimodal_inputs["input_ids"].size(1))["input_ids"]
-
-    labels = torch.full_like(multimodal_inputs["input_ids"], -100)
-    labels[:, -targets.size(1):] = targets
+    ans_tokenized = processor.tokenizer(targets, add_special_tokens=False, return_tensors="pt", padding=True)
+    ans_len = (ans_tokenized["input_ids"] != processor.tokenizer.pad_token_id).sum(dim=-1).max().item()
+    
+    full_prompt_tokenized = processor.tokenizer(full_prompt_for_label, add_special_tokens=False, return_tensors="pt", padding=True)
+    full_input_len = (full_prompt_tokenized["input_ids"] != processor.tokenizer.pad_token_id).sum(dim=-1).max().item()
+    
+    multimodal_seq_len = multimodal_inputs["input_ids"].shape[1]
+    image_token_offset = multimodal_seq_len - full_input_len
+    
+    answer_start_in_multimodal = multimodal_seq_len - ans_len
+    
+    # print(f"[DEBUG prepare] full_prompt_for_label: {full_prompt_for_label}")
+    # print(f"[DEBUG prepare] full_input_len: {full_input_len}, multimodal_seq_len: {multimodal_seq_len}")
+    # print(f"[DEBUG prepare] image_token_offset: {image_token_offset}")
+    # print(f"[DEBUG prepare] answer_start_in_multimodal: {answer_start_in_multimodal}")
+    
+    full_labels = torch.full_like(multimodal_inputs["input_ids"], -100)
+    
+    answer_end_in_multimodal = multimodal_seq_len
+    full_labels[:, answer_start_in_multimodal:answer_end_in_multimodal] = ans_tokenized["input_ids"][:, :ans_len]
+    
+    # print(f"[DEBUG prepare] full_labels non -100 count: {(full_labels != -100).sum()}")
+    # print(f"[DEBUG prepare] full_labels last 20 values: {full_labels[0, -20:]}")
+    # print(f"[DEBUG prepare] full_labels[0, 350:360]: {full_labels[0, 350:360]}")
+    
+    mask = (full_labels == processor.tokenizer.pad_token_id) | (full_labels == -100)
+    full_labels[mask] = -100
     
     ret = {
         'multimodal_inputs': multimodal_inputs,
-        'labels': labels
+        'labels': full_labels
     }
     return ret
+
 
 def compute_multimodal_hf_edit_quality(model, batch, tok,exach_match=False):
     with torch.no_grad():
@@ -255,7 +357,16 @@ def compute_multimodal_hf_edit_quality(model, batch, tok,exach_match=False):
     if logits.dim() == 3:
         logits = logits[:, :-1, :]
         targ = targ[:, 1:]
-        
+
+    pred_ids = logits.argmax(-1)
+    
+    print(f"[DEBUG eval] pred_ids shape: {pred_ids.shape}")
+    print(f"[DEBUG eval] pred_ids[0, 13]: {pred_ids[0, 13]}")
+    print(f"[DEBUG eval] pred_ids[0, -1]: {pred_ids[0, -1]}")
+    print(f"[DEBUG eval] targ[0, 13]: {targ[0, 13]}")
+    print(f"[DEBUG eval] targ[0, -1]: {targ[0, -1]}")
+    print(f"[DEBUG eval] targ[0, 10:16]: {targ[0, 10:16]}")
+    
     mask = targ != -100
     targ[~mask] = 0    
     if exach_match:

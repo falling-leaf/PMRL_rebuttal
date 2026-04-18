@@ -1,26 +1,15 @@
 #!/bin/bash
 # Array of values for pmrl_tau_alignment and pmrl_scale
-alignment_values=(0.05 0.1 0.5 1)
+epsilon_list=(1e-1 1e-2 1e-3 1e-4 1e-5)
 # scale_values=(0.05 0.1 0.5 1)
 # alignment_values=(0.05 0.1 0.5 1 2 4 8)
 # scale_values=(0.05 0.1 0.5 1 2 4 8)
-scale_values=(0.05 0.1 0.5 1 5)
-# scale_values=(7 9 11 13)
-# alignment_values=(1 2 4 8)
-# alignment_values=(1 2 4 8)
-# scale_values=(10 15 20 25)
-num_rephrase_values=(3 4)
 
-# Loop through all combinations of alignment and scale
-for alignment in "${alignment_values[@]}"; do
-    for scale in "${scale_values[@]}"; do
-        for num_rephrase in "${num_rephrase_values[@]}"; do
-            echo "Running with pmrl_tau_alignment=$alignment, pmrl_scale=$scale, num_rephrase=$num_rephrase"
-            python3 start_code.py --device 1 --sub_device 1 --method wise --model qwen --ds caption --pmrl_tau_alignment $alignment --pmrl_scale $scale --num_rephrase $num_rephrase
-            echo "Completed run with pmrl_tau_alignment=$alignment, pmrl_scale=$scale, num_rephrase=$num_rephrase"
-            echo "----------------------------------------"
-        done
-    done
+for epsilon in "${epsilon_list[@]}"; do
+    echo "Running with epsilon $epsilon"
+    python3 start_code.py --device 1 --sub_device 1 --method wise --model blip2 --ds caption --pmrl_tau_alignment 1 --pmrl_scale 10 --num_rephrase 4 --epsilon $epsilon
+    echo "Completed run with epsilon $epsilon"
+    echo "----------------------------------------"
 done
 
 echo "All combinations completed!"

@@ -138,6 +138,7 @@ def apply_wise_method(args):
     hparams.pmrl_scale = args.pmrl_scale
     hparams.num_rephrase = args.num_rephrase
     hparams.using_imageembedding = args.using_imageembedding
+    hparams.epsilon = args.epsilon
 
 
 
@@ -187,7 +188,7 @@ def apply_wise_method(args):
     os.makedirs(result_path, exist_ok=True)  # Ensure directory exists
     file_exists = os.path.exists(csv_filepath)
     with open(csv_filepath, 'a', newline='') as csvfile:  # Using append mode to add to existing file
-        fieldnames = ['method', 'model', 'dataset', 'acc', 't_gen', 'i_gen', 't-loc', 'i-loc', 'PMRL_scale', 'PMRL_tau', 'num_rephrase', 'using_imageembedding']
+        fieldnames = ['method', 'model', 'dataset', 'acc', 't_gen', 'i_gen', 't-loc', 'i-loc', 'PMRL_scale', 'PMRL_tau', 'num_rephrase', 'using_imageembedding', 'epsilon']
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
         
         # Write header only if file doesn't exist yet
@@ -207,7 +208,8 @@ def apply_wise_method(args):
             'PMRL_scale': args.pmrl_scale,
             'PMRL_tau': args.pmrl_tau_alignment,
             'num_rephrase': args.num_rephrase,
-            'using_imageembedding': args.using_imageembedding
+            'using_imageembedding': args.using_imageembedding,
+            'epsilon': args.epsilon
         })
 
 
@@ -243,6 +245,9 @@ def main():
 
     parser.add_argument('--num_rephrase', type=int, default=2,
                        help='Number of rephrases to use (default: 6)')
+
+    parser.add_argument('--epsilon', type=float, default=1e-3,
+                       help='Laplace epsilon parameter (default: 1e-3)')
 
     parser.add_argument('--using_imageembedding', action='store_true',
                        help='Use image embedding (default: False)')

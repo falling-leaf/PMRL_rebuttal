@@ -252,8 +252,6 @@ def multimodal_tokenize(batch, processor, device, context_templates=None, hparam
     loc_prompts = [item['locality_prompt'] for item in batch]
     loc_prompts_labels = [item['locality_ground_truth'] for item in batch]
 
-    print(input_images)
-
     mask_token = -100  # ignore_index of CrossEntropyLoss
     if hasattr(hparams, 'use_chat_template') and hparams.use_chat_template:
         if file_type == "video":
@@ -392,12 +390,55 @@ def multimodal_tokenize(batch, processor, device, context_templates=None, hparam
     elif file_type == "video":
         multimodal_inputs = processor(videos=input_images[0], text=full_prompt, return_tensors="pt", padding=True).to(device, dtype=hparams.dtype)
         
-    last_prompt_token_loc = (tokens["labels"] == -100).sum(dim=-1)[0]
-    last_ans_token_loc = (tokens["labels"] == processor.tokenizer.pad_token_id).sum(dim=-1)[0]
-    ans_token_len = len(tokens["labels"][0]) - last_prompt_token_loc - last_ans_token_loc
+    multimodal_inputs["labels"] = multimodal_inputs["input_ids"].clone()
+    multimodal_labels = multimodal_inputs["labels"]
+    text_labels = tokens["labels"]
+    
+    text_seq_len = text_labels.shape[1]
+    multimodal_seq_len = multimodal_labels.shape[1]
+    image_token_offset = multimodal_seq_len - text_seq_len
+    
+    mask_positions = (text_labels == -100)
+    if mask_positions.any():
+        last_prompt_token_loc_per_sample = []
+        for j in range(text_labels.shape[0]):
+            row = text_labels[j]
+            mask_pos = (row == -100)
+            if mask_pos.any():
+                last_pos = row.size(0) - mask_pos.long().flip(0).argmax(dim=0).item() - 1
+            else:
+                last_pos = 0
+            last_prompt_token_loc_per_sample.append(last_pos)
+        last_prompt_token_loc = torch.tensor(last_prompt_token_loc_per_sample, device=text_labels.device)
+    else:
+        last_prompt_token_loc = torch.zeros(text_labels.shape[0], dtype=torch.long, device=text_labels.device)
+    
+    ans_token_len_per_sample = (text_labels != -100).sum(dim=1)
+    
+    # print(f"[DEBUG] last_prompt_token_loc per sample: {last_prompt_token_loc}")
+    # print(f"[DEBUG] ans_token_len per sample: {ans_token_len_per_sample}")
+    
+    # print(f"[DEBUG] text_labels shape: {text_labels.shape}, full content: {text_labels}")
+    # print(f"[DEBUG] text_labels[0] non-mask indices: {(text_labels[0] != -100).nonzero(as_tuple=True)}")
+    # print(f"[DEBUG] text_labels[0] non-mask values: {text_labels[0][text_labels[0] != -100]}")
+    # print(f"[DEBUG] text_seq_len: {text_seq_len}, multimodal_seq_len: {multimodal_seq_len}, image_token_offset: {image_token_offset}")
+    
+    multimodal_labels[:, :] = mask_token
+    
+    for i in range(multimodal_labels.shape[0]):
+        last_prompt_pos = last_prompt_token_loc[i].item()
+        ans_len = ans_token_len_per_sample[i].item()
+        ans_start_in_multimodal = last_prompt_pos + 1 + image_token_offset
+        ans_end_in_multimodal = ans_start_in_multimodal + ans_len
+        if ans_end_in_multimodal <= multimodal_seq_len:
+            multimodal_labels[i, ans_start_in_multimodal:ans_end_in_multimodal] = multimodal_inputs["input_ids"][i, ans_start_in_multimodal:ans_end_in_multimodal]
+    #         print(f"[DEBUG] i={i}, ans_start={ans_start_in_multimodal}, ans_end={ans_end_in_multimodal}")
+    
+    # print(f"[DEBUG] multimodal_labels[0] non-mask values: {multimodal_labels[0][multimodal_labels[0] != -100]}")
+    # print(f"[DEBUG] multimodal_labels non-mask count: {(multimodal_labels != -100).sum(dim=-1)}")
     # print(last_prompt_token_loc, last_ans_token_loc, ans_token_len)
     
-    return multimodal_inputs, tokens, ans_token_len, act_masks, deact_masks
+    return multimodal_inputs, tokens, ans_token_len_per_sample[0].item(), act_masks, deact_masks
 
 
 class EarlyStopMeter:

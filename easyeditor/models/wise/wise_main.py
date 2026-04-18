@@ -66,6 +66,15 @@ def apply_wise_to_multimodal_model(
         multimodal_inputs, text_tokens, ans_token_len, act_mask, deact_mask = blip2_multimodal_tokenize(requests, processor=tok, device=device, context_templates=None, hparams=hparams)
     else: multimodal_inputs, text_tokens, ans_token_len, act_mask, deact_mask = multimodal_tokenize(requests, processor=tok, device=device, context_templates=None, hparams=hparams)
     editor.edit(config=hparams, multimodal_inputs=multimodal_inputs, ans_token_len=ans_token_len, text_tokens=text_tokens, act_mask=act_mask, deact_mask=deact_mask)
+    # outputs, logits, labels, shift_labels, shift_logits, bs = editor.mllm_forward(multimodal_inputs, text_tokens, 1)
+    # a = shift_logits.view(-1, shift_logits.size(-1))
+    # b = shift_labels.view(-1)[-ans_token_len:]
+    # a = a[-b.size(0):,:]
+    # a_last_tokens = a[-b.size(0):, :]
+    # a_last_token_ids = a_last_tokens.argmax(dim=-1)
+    # print(f"[DEBUG] a predicted token ids (last {ans_token_len}): {a_last_token_ids}")
+    # print(f"[DEBUG] b target token ids: {b}")
+    
     weights_copy = editor.reset_layer
     return editor, weights_copy
 
